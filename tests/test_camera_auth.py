@@ -89,9 +89,9 @@ def test_talk_uses_rtsp_for_webrtc_but_not_for_the_stream_worker(camera, monkeyp
         seen.append(await self.stream_source())
 
     monkeypatch.setattr(camera.Camera, "async_create_stream", create_stream, raising=False)
-    rtsp = types.SimpleNamespace(url="rtsp://127.0.0.1:5000/key")
+    rtsp = types.SimpleNamespace(url="rtsp://gira:key@127.0.0.1:5000/door")
     door = _entity(camera, "GiraTksCamera", rtsp=rtsp)
-    assert asyncio.run(door.stream_source()) == "rtsp://127.0.0.1:5000/key#keyframe=play"
+    assert asyncio.run(door.stream_source()) == "rtsp://gira:key@127.0.0.1:5000/door#keyframe=play"
     asyncio.run(door.async_create_stream())
     assert seen == [f"http://ha.example:8123/api/gira_tks/entry/live.ts?auth={TOKEN}"]
     # The preview has no call to talk in.

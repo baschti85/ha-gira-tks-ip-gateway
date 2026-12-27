@@ -220,8 +220,9 @@ actions:
   hide it, but go2rtc's stream list shows the full URL, so treat it as
   sensitive. Invalid tokens get 403 and do not count as failed logins.
 - With the talk option, go2rtc reads the door camera through a small RTSP server.
-  It listens on 127.0.0.1 only, requires the same token and serves nothing
-  unless a call or the preview is running.
+  It listens on 127.0.0.1 only, requires its own token and serves nothing
+  unless a call or the preview is running. go2rtc and Home Assistant mask
+  this token in their logs (checked with Home Assistant 2026.12.3).
 
 ## License
 

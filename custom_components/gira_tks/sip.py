@@ -365,7 +365,7 @@ class SipClient(asyncio.DatagramProtocol):
         self._voice_task: asyncio.Task | None = None
         # Two-way audio needs RTSP, everything else keeps using MPEG-TS.
         self.rtsp: tks_rtsp.RtspServer | None = tks_rtsp.RtspServer(
-            self.stream_token, lambda: self.media_active, lambda: (self._sps, self._pps),
+            lambda: self.media_active, lambda: (self._sps, self._pps),
             lambda: self.audio_payload if self.audio_transport else None, self._speech,
         ) if audio and talk else None
         self.queue: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue()

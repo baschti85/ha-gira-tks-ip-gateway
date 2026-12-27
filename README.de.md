@@ -229,8 +229,9 @@ actions:
   behandeln. Ungültige Tokens bekommen 403 und zählen nicht als
   fehlgeschlagener Login.
 - Mit der Option zum Sprechen liest go2rtc die Türkamera über einen kleinen
-  RTSP-Server. Er lauscht nur auf 127.0.0.1, verlangt dasselbe Token und liefert
-  nur, solange ein Ruf oder die Vorschau läuft.
+  RTSP-Server. Er lauscht nur auf 127.0.0.1, verlangt ein eigenes Token und liefert
+  nur, solange ein Ruf oder die Vorschau läuft. go2rtc und Home Assistant
+  schwärzen dieses Token in ihren Logs (geprüft mit Home Assistant 2026.12.3).
 
 ## Lizenz
 
