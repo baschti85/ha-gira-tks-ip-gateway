@@ -39,6 +39,11 @@ PACKET_SAMPLES = 160  # 20 ms
 PREBUFFER = RATE_IN * 60 // 1000
 MAX_BUFFER = RATE_IN * 400 // 1000
 MAX_PADDING = RATE_IN * 30
+# Limits from RFC 3550: up to 100 packets back is late, up to 3000 ahead is loss.  Anything else
+# only counts as a renumbered stream once a second packet continues it.
+MAX_MISORDER = 100
+MAX_DROPOUT = 3000
+MAX_CATCH_UP = 0.2  # seconds of overdue speech packets still sent after a stall
 
 
 def _alaw_table() -> np.ndarray:
@@ -122,6 +127,8 @@ class G711Rtp(asyncio.DatagramProtocol):
         self.codec = ""
         self.transport: asyncio.DatagramTransport | None = None
         self._last_sequence: int | None = None
+        self._restart_sequence: int | None = None
+        self._ssrc = b""
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
@@ -130,14 +137,20 @@ class G711Rtp(asyncio.DatagramProtocol):
         if addr[0] != self.gateway or (packet := parse_rtp(data)) is None:
             return
         payload_type, sequence, payload = packet
+        if data[8:12] != self._ssrc:
+            self._ssrc, self._last_sequence = data[8:12], None  # a new stream has its own numbering
         missing = 0
         if self._last_sequence is not None:
             delta = (sequence - self._last_sequence) & 0xFFFF
-            if delta == 0 or delta >= 0x8000:
+            if delta == 0 or delta >= 0x10000 - MAX_MISORDER:
                 return  # duplicate or too late, its slot has already been played
-            missing = delta - 1
-            self.lost += missing
-        self._last_sequence = sequence
+            if delta <= MAX_DROPOUT:
+                missing = delta - 1
+                self.lost += missing
+            elif sequence != self._restart_sequence:
+                self._restart_sequence = (sequence + 1) & 0xFFFF
+                return
+        self._last_sequence, self._restart_sequence = sequence, None
         samples = decode_g711(payload_type, payload)
         self.packets += 1
         self.codec = CODEC_NAMES[payload_type]
@@ -189,7 +202,10 @@ async def send_voice(transport: asyncio.DatagramTransport, address: tuple[str, i
         header += (count * PACKET_SAMPLES & 0xFFFFFFFF).to_bytes(4, "big") + ssrc.to_bytes(4, "big")
         transport.sendto(header + talk.pull(), address)
         count += 1
-        await asyncio.sleep(max(0.0, start + count * 0.02 - loop.time()))
+        delay = start + count * 0.02 - loop.time()
+        if delay < -MAX_CATCH_UP:
+            start -= delay  # carry on from now instead of sending everything overdue at once
+        await asyncio.sleep(max(0.0, delay))
 
 
 class DoorAudio:

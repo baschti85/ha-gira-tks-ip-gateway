@@ -476,11 +476,21 @@ class SipClient(asyncio.DatagramProtocol):
             self.rtsp.push_frame(access_unit, pts, keyframe)
         chunk = self._ts_muxer.mux(access_unit, pts, keyframe)
         if self._door_audio is not None and (self.ts_channel.started or keyframe):
-            chunk += b"".join(
-                self._ts_muxer.mux_audio(frame, frame_pts) for frame, frame_pts in self._door_audio.advance(pts))
+            chunk += self._mux_door_audio(pts)
         self.ts_channel.publish(chunk, keyframe)
         self.runtime.stream_queue_drops += self.ts_channel.drops
         self.ts_channel.drops = 0
+
+    def _mux_door_audio(self, pts: float) -> bytes:
+        """Return the audio up to the given video time.  Video keeps working when this fails."""
+        try:
+            return b"".join(
+                self._ts_muxer.mux_audio(frame, frame_pts) for frame, frame_pts in self._door_audio.advance(pts))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Door station audio stopped, encoder failed (%s)", type(err).__name__)
+            self._door_audio = None
+            self._ts_muxer.audio = False
+            return b""
 
     def _register(self, cseq: int, auth: str = "", expires: int = 300) -> str:
         uri = f"sip:{self.gateway}:5060"
@@ -686,7 +696,7 @@ class SipClient(asyncio.DatagramProtocol):
         if self.call and self.call[0].header("call-id") == msg.header("call-id"):
             if ";tag=" in msg.header("to").lower():
                 if self.runtime.call_state == "answered" and self.call[2] is not None:
-                    self._negotiate_audio(msg.body)
+                    self._renegotiate_audio(msg.body)
                     self._reply(msg, addr, 200, "OK", self._video_sdp(self.call[2]), "application/sdp")
                 else:
                     self._reply(msg, addr, 491, "Request Pending")
@@ -790,12 +800,26 @@ class SipClient(asyncio.DatagramProtocol):
         self.media_protocol = None
         self._close_audio()
 
-    def _negotiate_audio(self, sdp: str) -> None:
-        """Remember what the gateway offers: G.711 payload type and its RTP address."""
+    def _negotiate_audio(self, sdp: str, prefer: int | None = None) -> None:
+        """Remember what the gateway offers: G.711 payload type and its RTP address.
+
+        `prefer` keeps the codec of a running call while it is still offered, because
+        connected RTSP viewers cannot change theirs.
+        """
         media = tks_audio.parse_audio_media(sdp)
         self.runtime.audio_offer = " | ".join(re.findall(r"(?m)^(m=audio [^\r\n]*)", sdp))
-        self.audio_payload = media[2][0] if media and media[1] else None
+        self.audio_payload = (prefer if prefer in media[2] else media[2][0]) if media and media[1] else None
         self._audio_remote = (self.gateway, media[1]) if media and media[1] else None
+
+    def _renegotiate_audio(self, sdp: str) -> None:
+        """Follow a new offer during an answered call: other port or codec, audio off or on again."""
+        if not sdp.strip():
+            return  # no offer, our answer repeats what is in use
+        previous = self.audio_payload, self._audio_remote
+        self._negotiate_audio(sdp, prefer=self.audio_payload)
+        if (self.audio_payload, self._audio_remote) != previous:
+            self._stop_voice()
+            self._start_voice()
 
     async def _open_audio(self) -> None:
         """Bind the audio port.  Video keeps working when this fails."""
@@ -819,17 +843,20 @@ class SipClient(asyncio.DatagramProtocol):
                 tks_audio.send_voice(self.audio_transport, self._audio_remote, self._talk,
                                      secrets.randbits(32)), "gira_tks_audio_voice")
 
+    def _stop_voice(self) -> None:
+        self._update_audio_stats()
+        if self._voice_task:
+            self._voice_task.cancel()
+            self._voice_task = None
+        self._talk = None
+
     def _speech(self, payload_type: int, payload: bytes) -> None:
         """Speech from a viewer; it reaches the door only while the call is answered."""
         if self._talk is not None and self.runtime.call_state == "answered":
             self._talk.push(payload_type, payload)
 
     def _close_audio(self) -> None:
-        if self._voice_task:
-            self._voice_task.cancel()
-            self._voice_task = None
-        self._update_audio_stats()
-        self._talk = None
+        self._stop_voice()
         if self.audio_transport:
             self.audio_transport.close()
             self.audio_transport = None
