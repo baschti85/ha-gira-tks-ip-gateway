@@ -19,6 +19,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import tks_audio, tks_crypto, tks_rtsp, tks_video
 from .const import (
+    AUDIO_PORT_OFFSET,
     DOMAIN,
     EVENT_SIP_MESSAGE,
     EVENT_TKS_RINGING,
@@ -336,7 +337,7 @@ class SipClient(asyncio.DatagramProtocol):
 
     def __init__(self, hass: HomeAssistant, entry_id: str, gateway: str, username: str, password: str,
                  sip_port: int, media_port: int, auto_answer: bool, local_ip: str | None = None,
-                 audio: bool = False, preview_audio: bool = False, talk: bool = False) -> None:
+                 audio: bool = False, talk: bool = False) -> None:
         self.hass, self.entry_id = hass, entry_id
         self.gateway, self.username, self.password = gateway, username, password
         # Credential for the local MPEG-TS URLs; valid until the integration is unloaded.
@@ -354,8 +355,8 @@ class SipClient(asyncio.DatagramProtocol):
         self.transport: asyncio.DatagramTransport | None = None
         self.media_transport: asyncio.DatagramTransport | None = None
         self.media_protocol: H264Rtp | None = None
-        self.audio_enabled, self.preview_audio = audio, preview_audio
-        self.audio_port = media_port + 2  # RTP uses even ports, the odd one belongs to RTCP
+        self.audio_enabled = audio
+        self.audio_port = media_port + AUDIO_PORT_OFFSET
         self.audio_transport: asyncio.DatagramTransport | None = None
         self.audio_protocol: tks_audio.G711Rtp | None = None
         self.audio_payload: int | None = None
@@ -868,7 +869,7 @@ class SipClient(asyncio.DatagramProtocol):
             runtime = self.runtime
             runtime.audio_packets, runtime.audio_lost = protocol.packets, protocol.lost
             runtime.audio_peak, runtime.audio_codec = protocol.peak, protocol.codec
-            if runtime.call_state in ("ringing", "preview_starting"):
+            if runtime.call_state == "ringing":
                 runtime.audio_packets_early = protocol.packets
         if self._talk is not None:
             self.runtime.talk_packets, self.runtime.talk_peak = self._talk.packets, self._talk.peak
@@ -1147,11 +1148,6 @@ class SipClient(asyncio.DatagramProtocol):
         if self.call:
             self._close_media()
             raise RuntimeError("A TKS call started while the camera preview was starting")
-        if self.preview_audio:
-            await self._open_audio()
-            if self.call:
-                self._close_media()
-                raise RuntimeError("A TKS call started while the camera preview was starting")
 
         request_uri = f"sip:CC-1@{self.gateway}"
         local_tag = secrets.token_hex(8)
@@ -1193,9 +1189,6 @@ class SipClient(asyncio.DatagramProtocol):
             dialog.remote_target = self._sip_uri(response.header("contact")) or request_uri
             dialog.accepted = True
             self._send_preview_ack(dialog)
-            if self.preview_audio:
-                self._negotiate_audio(response.body)
-                self._start_voice()
             self.runtime.call_state = "preview_active"
             self._changed()
             self._preview_task = self.hass.async_create_background_task(
@@ -1290,7 +1283,7 @@ class SipClient(asyncio.DatagramProtocol):
             f"s=talk\r\n"
             f"c=IN IP4 {self.local_ip}\r\n"
             f"t=0 0\r\n"
-            f"m=audio {self.audio_port if self.audio_transport else 0} RTP/AVP 0 8 101\r\n"
+            f"m=audio 0 RTP/AVP 0 8 101\r\n"
             f"a=rtpmap:0 PCMU/8000\r\n"
             f"a=rtpmap:8 PCMA/8000\r\n"
             f"a=rtpmap:101 telephone-event/8000\r\n"

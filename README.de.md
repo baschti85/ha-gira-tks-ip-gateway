@@ -98,8 +98,7 @@ Den Dialog **Konfigurieren** der Integration öffnen:
 | Lokaler SIP-Port / H.264-RTP-Port | Lokale UDP-Ports, Standard 5062 und 8282. Das Gateway muss sie erreichen können. |
 | Gespräch automatisch annehmen | Videorufe automatisch annehmen (standardmäßig aus). |
 | Ton der Türstation | Empfängt bei einem Türruf den Ton der Türstation und fügt ihn dem Kamerastream hinzu (standardmäßig aus). |
-| Ton in der Kameravorschau | Fordert den Ton auch in der Kameravorschau an, ohne dass jemand klingelt (standardmäßig aus). |
-| Mit der Türstation sprechen | Schickt bei angenommenem Ruf Sprache an die Türstation; braucht die Option für den Ton (standardmäßig aus). |
+| Mit der Türstation sprechen | Schickt bei angenommenem Ruf Sprache an die Türstation; braucht die Option für den Ton und go2rtc auf demselben Host (standardmäßig aus). |
 | Schaltbuttons anzeigen | Fügt die Buttons **Türöffner**, **Licht** und **Schalthandlung** hinzu (standardmäßig aus). |
 
 Hinweise:
@@ -119,9 +118,9 @@ Hinweise:
   reagieren, z. B. ein oder mehrere Schaltaktoren, legt der Assistent fest.
   Weitere Funktionstasten werden noch nicht unterstützt.
 - **Ton** gibt es erst, wenn Home Assistant den Ruf angenommen hat, während des
-  Klingelns noch nicht. Beim getesteten Gateway (PCMU) kam in der Kameravorschau
-  trotz eingeschalteter Option kein Ton. Mithören, ohne dass jemand klingelt,
-  kann verboten sein.
+  Klingelns noch nicht. Die Kameravorschau ist immer ohne Ton. Ohne die Option
+  zum Sprechen bekommt die Türstation nur Stille; es verlässt kein Mikrofonton
+  Home Assistant.
 - **Nebenwirkung des Annehmens:** Wie bei jedem anderen Teilnehmer kann der Ruf
   an den Innenstationen enden, wenn Home Assistant ihn annimmt. Das ist nicht
   getestet.

@@ -18,7 +18,6 @@ from .const import (
     CONF_LISTEN_PORT,
     CONF_LOCAL_IP,
     CONF_MEDIA_PORT,
-    CONF_PREVIEW_AUDIO,
     CONF_PASSWORD,
     CONF_SIP_ENABLED,
     CONF_SIP_PASSWORD,
@@ -157,7 +156,6 @@ async def async_setup_entry(
                         bool(entry.options.get(CONF_AUTO_ANSWER, False)),
                         str(entry.options.get(CONF_LOCAL_IP, "")).strip() or None,
                         audio=bool(entry.options.get(CONF_AUDIO, False)),
-                        preview_audio=bool(entry.options.get(CONF_PREVIEW_AUDIO, False)),
                         talk=bool(entry.options.get(CONF_TALK, False)),
                     )
                 except OSError as err:

@@ -93,8 +93,7 @@ Open the integration's **Configure** dialog:
 | Local SIP port / H.264 RTP port | Local UDP ports, default 5062 and 8282. The gateway must be able to reach them. |
 | Answer calls automatically | Answer video calls automatically (off by default). |
 | Door station audio | Receive the door station's audio during a door call and add it to the camera stream (off by default). |
-| Audio in the camera preview | Also request audio during the camera preview, without anyone ringing (off by default). |
-| Talk to the door station | Send speech to the door station during an answered call; needs the audio option (off by default). |
+| Talk to the door station | Send speech to the door station during an answered call; needs the audio option and go2rtc on the same host (off by default). |
 | Show switching buttons | Adds the **Door opener**, **Light** and **Switching action** buttons (off by default). |
 
 Notes:
@@ -114,9 +113,9 @@ Notes:
   devices react, for example one or more switch actuators, is set in the
   Assistant. Further function keys are not supported yet.
 - **Audio** starts when Home Assistant answers the call; while the door station
-  is ringing there is none. On the gateway tested (PCMU), the camera preview
-  carried no audio even with its option enabled. Listening without anyone
-  ringing may be illegal in your country.
+  is ringing there is none. The camera preview is always silent. Without the
+  talk option, the door station only gets silence; no microphone audio leaves
+  Home Assistant.
 - **Side effect of answering:** as with any other participant, answering in Home
   Assistant may end the call at the indoor stations. This has not been tested.
 - **Talking** needs a player that sends the microphone over WebRTC (go2rtc, part

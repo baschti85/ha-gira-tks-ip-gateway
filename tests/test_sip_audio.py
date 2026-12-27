@@ -187,3 +187,22 @@ def test_failing_encoder_does_not_cost_the_picture(monkeypatch):
         assert len(client.ts_channel.buffer) == 3
         assert client._door_audio is None and not client._ts_muxer.audio
     _run(scenario)
+
+
+def test_talk_needs_the_audio_option():
+    async def scenario(client, gateway, audio_line):
+        assert client.rtsp is None
+    _run(scenario, audio=False, talk=True)
+
+
+def test_camera_preview_never_asks_for_audio():
+    async def scenario(client, gateway, audio_line):
+        client._registered = True
+        preview = asyncio.create_task(client.start_camera_preview())
+        await _until(lambda: client.runtime.call_state == "preview_starting" and client._response_waiters)
+        assert audio_line() == "m=audio 0 RTP/AVP 0 8 101"
+        assert client.media_active and client.audio_transport is None
+        preview.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await preview
+    _run(scenario)
