@@ -35,6 +35,9 @@
           "sip_port": "Lokaler SIP-Port",
           "media_port": "Lokaler H.264-RTP-Port",
           "auto_answer": "Gespräch automatisch annehmen",
+          "audio_enabled": "Ton der Türstation bei einem Türruf empfangen (AAC im Kamerastream; nur Hören)",
+          "preview_audio_enabled": "Ton auch in der Kameravorschau empfangen (ohne dass jemand klingelt; Rechtslage beachten)",
+          "talk_enabled": "Mit der Türstation sprechen, solange der Ruf angenommen ist (braucht den Ton; Mikrofon über WebRTC)",
           "tks_door_opener_enabled": "Schaltbuttons anzeigen: Türöffner, Licht, Schalthandlung der Funktionstaste 1 (verschlüsselter SIP-Kanal; das SIP-Konto muss vom Gateway zum Schalten berechtigt sein)"
         }
       }
@@ -217,6 +220,9 @@
       },
       "video_rtp_packets": {
         "name": "Video RTP-Pakete"
+      },
+      "audio_rtp_packets": {
+        "name": "Audio-RTP-Pakete"
       }
     }
   },

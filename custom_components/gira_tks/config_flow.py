@@ -20,8 +20,11 @@ from .const import (
     CONF_LISTEN_PORT,
     CONF_LOCAL_IP,
     CONF_PASSWORD,
+    CONF_AUDIO,
     CONF_AUTO_ANSWER,
     CONF_MEDIA_PORT,
+    CONF_PREVIEW_AUDIO,
+    CONF_TALK,
     CONF_SIP_ENABLED,
     CONF_SIP_PASSWORD,
     CONF_SIP_PORT,
@@ -179,6 +182,9 @@ class GiraTksOptionsFlow(config_entries.OptionsFlow):
             vol.Required(CONF_MEDIA_PORT, default=current.get(CONF_MEDIA_PORT, DEFAULT_MEDIA_PORT)):
                 vol.All(int, vol.Range(min=1024, max=65534)),
             vol.Required(CONF_AUTO_ANSWER, default=current.get(CONF_AUTO_ANSWER, False)): bool,
+            vol.Required(CONF_AUDIO, default=current.get(CONF_AUDIO, False)): bool,
+            vol.Required(CONF_PREVIEW_AUDIO, default=current.get(CONF_PREVIEW_AUDIO, False)): bool,
+            vol.Required(CONF_TALK, default=current.get(CONF_TALK, False)): bool,
             vol.Required(CONF_SIP_SWITCHING, default=current.get(CONF_SIP_SWITCHING, False)): bool,
         })
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

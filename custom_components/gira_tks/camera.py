@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
@@ -15,9 +17,13 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from .const import DOMAIN, sip_updated_signal
 from .sip import STREAM_TOKEN_PARAM, SipClient
 
+if TYPE_CHECKING:
+    from homeassistant.components.stream import Stream
+
 # Grace period before an idle stream is stopped, so a preview that turns into a call (or a
 # call that follows right after another) does not lose its stream.
 IDLE_STREAM_STOP_DELAY = 15.0
+_FOR_HA_STREAM: ContextVar[bool] = ContextVar("gira_tks_for_ha_stream", default=False)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -117,6 +123,21 @@ class GiraTksCamera(_SipCamera):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, sip: SipClient) -> None:
         super().__init__(hass, entry, sip, "camera")
         self._last_still: bytes | None = None
+
+    async def stream_source(self) -> str | None:
+        # Only RTSP lets go2rtc send speech back.  Home Assistant's own stream worker stays
+        # on MPEG-TS, because it cannot play the G.711 audio of the RTSP endpoint.
+        rtsp = self.sip.rtsp
+        if rtsp is not None and rtsp.url and not _FOR_HA_STREAM.get():
+            return f"{rtsp.url}#keyframe=play"
+        return await super().stream_source()
+
+    async def async_create_stream(self) -> Stream | None:
+        token = _FOR_HA_STREAM.set(True)
+        try:
+            return await super().async_create_stream()
+        finally:
+            _FOR_HA_STREAM.reset(token)
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
         # Stills come from the stream only during a call.  Requesting one while idle would

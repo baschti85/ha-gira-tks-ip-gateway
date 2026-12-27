@@ -25,8 +25,11 @@ eigene Verantwortung.
   z. B. ein Schaltaktor für ein Garagentor. Der Button meldet nur dann Erfolg,
   wenn das Gateway den Befehl quittiert hat.
 
-Audio und Gegensprechen werden nicht unterstützt. Rufe ohne Video werden als
-Klingeln gemeldet, können in Home Assistant aber nicht angenommen werden.
+- **Ton und Gegensprechen** (optional, standardmäßig aus): die Türstation im
+  Kamerastream hören und bei angenommenem Ruf mit ihr sprechen.
+
+Rufe ohne Video werden als Klingeln gemeldet, können in Home Assistant aber
+nicht angenommen werden.
 
 Die Integration ist auf Deutsch und Englisch verfügbar; Home Assistant zeigt
 Namen und Zustände in der eingestellten Sprache an.
@@ -94,6 +97,9 @@ Den Dialog **Konfigurieren** der Integration öffnen:
 | Lokale IP-Adresse | Adresse, die dem Gateway mitgeteilt wird. Leer lassen für automatische Erkennung. |
 | Lokaler SIP-Port / H.264-RTP-Port | Lokale UDP-Ports, Standard 5062 und 8282. Das Gateway muss sie erreichen können. |
 | Gespräch automatisch annehmen | Videorufe automatisch annehmen (standardmäßig aus). |
+| Ton der Türstation | Empfängt bei einem Türruf den Ton der Türstation und fügt ihn dem Kamerastream hinzu (standardmäßig aus). |
+| Ton in der Kameravorschau | Fordert den Ton auch in der Kameravorschau an, ohne dass jemand klingelt (standardmäßig aus). |
+| Mit der Türstation sprechen | Schickt bei angenommenem Ruf Sprache an die Türstation; braucht die Option für den Ton (standardmäßig aus). |
 | Schaltbuttons anzeigen | Fügt die Buttons **Türöffner**, **Licht** und **Schalthandlung** hinzu (standardmäßig aus). |
 
 Hinweise:
@@ -112,6 +118,17 @@ Hinweise:
   Ohne diese Zuordnung lehnt das Gateway den Befehl ab. Welche Geräte
   reagieren, z. B. ein oder mehrere Schaltaktoren, legt der Assistent fest.
   Weitere Funktionstasten werden noch nicht unterstützt.
+- **Ton** gibt es erst, wenn Home Assistant den Ruf angenommen hat, während des
+  Klingelns noch nicht. Beim getesteten Gateway (PCMU) kam in der Kameravorschau
+  trotz eingeschalteter Option kein Ton. Mithören, ohne dass jemand klingelt,
+  kann verboten sein.
+- **Nebenwirkung des Annehmens:** Wie bei jedem anderen Teilnehmer kann der Ruf
+  an den Innenstationen enden, wenn Home Assistant ihn annimmt. Das ist nicht
+  getestet.
+- **Sprechen** braucht einen Player, der das Mikrofon über WebRTC schickt
+  (go2rtc, Teil von Home Assistant). Browser geben das Mikrofon nur auf Seiten
+  frei, die über HTTPS geöffnet sind. Sprache wird nur bei angenommenem Ruf
+  weitergegeben und sonst verworfen; es kann immer nur ein Betrachter sprechen.
 - Speichern der Optionen lädt die Integration neu.
 
 ## Entitäten
@@ -129,6 +146,7 @@ Entität.
 | Letztes Tastenereignis, Letzter Türruf | Sensor | Zeitstempel, Details als Attribute. |
 | TKS-Ruf | Sensor | Zustand des SIP-Rufs. |
 | TCP-Listener, SIP-Registrierung, Letzter Datensatz, Letzte SIP-Nachricht | Sensor | Diagnose. |
+| Audio-RTP-Pakete | Sensor | Ton-Diagnose für Hören und Sprechen; standardmäßig deaktiviert. |
 | Video RTP-Pakete | Sensor | Video-Diagnose; standardmäßig deaktiviert, bei Bedarf in den Entitätseinstellungen aktivieren. |
 | Türstation | Kamera | Video des aktuellen Rufs. |
 | Türstation (Kameravorschau) | Kamera | Kameravorschau auf Knopfdruck. |
@@ -178,17 +196,19 @@ actions:
 | Gateway → Home Assistant | TCP 50050 | Türrufe und Tastenereignisse |
 | Home Assistant ↔ Gateway | UDP 5060 (Gateway) / 5062 (HA) | SIP |
 | Gateway → Home Assistant | UDP 8282 | H.264-Video (RTP) |
+| Home Assistant ↔ Gateway | UDP 8284 (Video-Port + 2) | Ton (RTP), nur mit der Option für den Ton |
 | Home Assistant ↔ Gateway | UDP 31337 | Gateway-Suche (Broadcast, nur bei Erkennung und Einrichtung) |
 
 ## Grenzen
 
-- Kein Audio, kein Gegensprechen.
+- Der Ton hat Telefonqualität (G.711, 8 kHz). Er braucht PyAV und numpy, die mit
+  der Stream-Integration von Home Assistant kommen; ohne sie gibt es nur Video.
 - Das Gateway begrenzt, wie lange die Kamera laufen darf; danach zeigt es für
   eine Weile eine Sperre (`0x03`).
 - Die Kameravorschau startet nur auf ausdrücklichen Knopfdruck, nicht schon
   beim Öffnen der Kamera-Entität.
-- Video wird an die Stream-Integration von Home Assistant durchgereicht und von
-  dieser Integration nicht aufgezeichnet.
+- Video und Ton werden an die Stream-Integration von Home Assistant durchgereicht
+  und von dieser Integration nicht aufgezeichnet.
 
 ## Sicherheit
 
@@ -208,6 +228,9 @@ actions:
   Stream-Liste von go2rtc zeigt aber die vollständige URL; daher vertraulich
   behandeln. Ungültige Tokens bekommen 403 und zählen nicht als
   fehlgeschlagener Login.
+- Mit der Option zum Sprechen liest go2rtc die Türkamera über einen kleinen
+  RTSP-Server. Er lauscht nur auf 127.0.0.1, verlangt dasselbe Token und liefert
+  nur, solange ein Ruf oder die Vorschau läuft.
 
 ## Lizenz
 

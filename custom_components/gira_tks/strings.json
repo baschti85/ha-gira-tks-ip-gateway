@@ -35,6 +35,9 @@
           "sip_port": "Local SIP port",
           "media_port": "Local H.264 RTP port",
           "auto_answer": "Answer calls automatically",
+          "audio_enabled": "Receive door station audio during a door call (AAC in the camera stream; receive only)",
+          "preview_audio_enabled": "Also receive audio during the camera preview (without anyone ringing; mind the legal situation)",
+          "talk_enabled": "Talk to the door station during an answered call (needs the audio option; microphone via WebRTC)",
           "tks_door_opener_enabled": "Show switching buttons: door opener, light, switching action of function key 1 (encrypted SIP channel; the SIP account must be allowed to switch by the gateway)"
         }
       }
@@ -217,6 +220,9 @@
       },
       "video_rtp_packets": {
         "name": "Video RTP packets"
+      },
+      "audio_rtp_packets": {
+        "name": "Audio RTP packets"
       }
     }
   },

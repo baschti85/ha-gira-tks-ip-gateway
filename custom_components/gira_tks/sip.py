@@ -17,7 +17,7 @@ from homeassistant.components.http import KEY_AUTHENTICATED, KEY_HASS, HomeAssis
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from . import tks_crypto, tks_video
+from . import tks_audio, tks_crypto, tks_rtsp, tks_video
 from .const import (
     DOMAIN,
     EVENT_SIP_MESSAGE,
@@ -207,6 +207,14 @@ class SipRuntime:
     video_pps_count: int = 0
     video_idr_count: int = 0
     video_last_nal_type: int | None = None
+    audio_offer: str = ""
+    audio_codec: str = ""
+    audio_packets: int = 0
+    audio_packets_early: int = 0
+    audio_lost: int = 0
+    audio_peak: int = 0
+    talk_packets: int = 0
+    talk_peak: int = 0
     stream_clients: int = 0
     stream_inactive_requests: int = 0
     stream_queue_drops: int = 0
@@ -327,7 +335,8 @@ def _consume_task_exception(task: asyncio.Task) -> None:
 class SipClient(asyncio.DatagramProtocol):
 
     def __init__(self, hass: HomeAssistant, entry_id: str, gateway: str, username: str, password: str,
-                 sip_port: int, media_port: int, auto_answer: bool, local_ip: str | None = None) -> None:
+                 sip_port: int, media_port: int, auto_answer: bool, local_ip: str | None = None,
+                 audio: bool = False, preview_audio: bool = False, talk: bool = False) -> None:
         self.hass, self.entry_id = hass, entry_id
         self.gateway, self.username, self.password = gateway, username, password
         # Credential for the local MPEG-TS URLs; valid until the integration is unloaded.
@@ -345,6 +354,20 @@ class SipClient(asyncio.DatagramProtocol):
         self.transport: asyncio.DatagramTransport | None = None
         self.media_transport: asyncio.DatagramTransport | None = None
         self.media_protocol: H264Rtp | None = None
+        self.audio_enabled, self.preview_audio = audio, preview_audio
+        self.audio_port = media_port + 2  # RTP uses even ports, the odd one belongs to RTCP
+        self.audio_transport: asyncio.DatagramTransport | None = None
+        self.audio_protocol: tks_audio.G711Rtp | None = None
+        self.audio_payload: int | None = None
+        self._audio_remote: tuple[str, int] | None = None
+        self._door_audio: tks_audio.DoorAudio | None = None
+        self._talk: tks_audio.TalkBuffer | None = None
+        self._voice_task: asyncio.Task | None = None
+        # Two-way audio needs RTSP, everything else keeps using MPEG-TS.
+        self.rtsp: tks_rtsp.RtspServer | None = tks_rtsp.RtspServer(
+            self.stream_token, lambda: self.media_active, lambda: (self._sps, self._pps),
+            lambda: self.audio_payload if self.audio_transport else None, self._speech,
+        ) if audio and talk else None
         self.queue: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue()
         self.runtime = SipRuntime()
         self.call: tuple[SipMessage, tuple[str, int], int | None, str] | None = None
@@ -408,7 +431,7 @@ class SipClient(asyncio.DatagramProtocol):
 
     @property
     def viewer_count(self) -> int:
-        return len(self.ts_channel.clients)
+        return len(self.ts_channel.clients) + (len(self.rtsp.video_channel.clients) if self.rtsp else 0)
 
     def _reset_ts_stream(self) -> None:
         self._ts_muxer.reset()
@@ -417,6 +440,8 @@ class SipClient(asyncio.DatagramProtocol):
         self._access_unit_prefix = []
         self._access_unit_timestamp = None
         self.ts_channel.clear()
+        if self.rtsp:
+            self.rtsp.video_channel.clear()
 
     def _collect_access_unit(self, chunk: bytes, rtp_timestamp: int | None, end_of_frame: bool) -> None:
         """Group NAL units by RTP timestamp and emit one MPEG-TS PES per frame."""
@@ -446,7 +471,14 @@ class SipClient(asyncio.DatagramProtocol):
         if keyframe and 7 not in kinds and self.sps_pps:
             nals.insert(0, self.sps_pps)
         pts = self._frame_clock.stamp(timestamp, time.monotonic())
-        self.ts_channel.publish(self._ts_muxer.mux(b"".join(nals), pts, keyframe), keyframe)
+        access_unit = b"".join(nals)
+        if self.rtsp:
+            self.rtsp.push_frame(access_unit, pts, keyframe)
+        chunk = self._ts_muxer.mux(access_unit, pts, keyframe)
+        if self._door_audio is not None and (self.ts_channel.started or keyframe):
+            chunk += b"".join(
+                self._ts_muxer.mux_audio(frame, frame_pts) for frame, frame_pts in self._door_audio.advance(pts))
+        self.ts_channel.publish(chunk, keyframe)
         self.runtime.stream_queue_drops += self.ts_channel.drops
         self.ts_channel.drops = 0
 
@@ -515,6 +547,12 @@ class SipClient(asyncio.DatagramProtocol):
                 if attempt == SIP_BIND_RETRIES - 1:
                     raise
                 await asyncio.sleep(SIP_BIND_RETRY_DELAY)
+        if self.rtsp:
+            try:
+                await self.rtsp.start()
+            except OSError as err:
+                _LOGGER.warning("Talking to the door station is unavailable (%s)", type(err).__name__)
+                self.rtsp = None
         self._task = self.hass.async_create_background_task(self._run(), "gira_tks_sip")
 
     async def restart(self) -> None:
@@ -648,6 +686,7 @@ class SipClient(asyncio.DatagramProtocol):
         if self.call and self.call[0].header("call-id") == msg.header("call-id"):
             if ";tag=" in msg.header("to").lower():
                 if self.runtime.call_state == "answered" and self.call[2] is not None:
+                    self._negotiate_audio(msg.body)
                     self._reply(msg, addr, 200, "OK", self._video_sdp(self.call[2]), "application/sdp")
                 else:
                     self._reply(msg, addr, 491, "Request Pending")
@@ -696,6 +735,12 @@ class SipClient(asyncio.DatagramProtocol):
                 if not self.call or self.call[0] is not msg:
                     self._close_media()
                     return
+                self._negotiate_audio(msg.body)
+                if self.audio_enabled and self.audio_payload is not None:
+                    await self._open_audio()
+                    if not self.call or self.call[0] is not msg:
+                        self._close_media()
+                        return
             except OSError as err:
                 _LOGGER.warning("Could not bind TKS video RTP port (%s)", type(err).__name__)
                 self.call = (msg, addr, None, tag)
@@ -743,6 +788,63 @@ class SipClient(asyncio.DatagramProtocol):
             self.media_transport.close()
             self.media_transport = None
         self.media_protocol = None
+        self._close_audio()
+
+    def _negotiate_audio(self, sdp: str) -> None:
+        """Remember what the gateway offers: G.711 payload type and its RTP address."""
+        media = tks_audio.parse_audio_media(sdp)
+        self.runtime.audio_offer = " | ".join(re.findall(r"(?m)^(m=audio [^\r\n]*)", sdp))
+        self.audio_payload = media[2][0] if media and media[1] else None
+        self._audio_remote = (self.gateway, media[1]) if media and media[1] else None
+
+    async def _open_audio(self) -> None:
+        """Bind the audio port.  Video keeps working when this fails."""
+        try:
+            self._door_audio = tks_audio.DoorAudio()
+            self.audio_transport, self.audio_protocol = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: tks_audio.G711Rtp(self.gateway, self._door_audio.push,
+                                          self.rtsp.push_audio if self.rtsp else None),
+                local_addr=(self.local_ip, self.audio_port),
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("No door station audio, port or encoder unavailable (%s)", type(err).__name__)
+            self._close_audio()
+        else:
+            self._ts_muxer.audio = True
+
+    def _start_voice(self) -> None:
+        if self.audio_transport and self._audio_remote and self.audio_payload is not None:
+            self._talk = tks_audio.TalkBuffer(self.audio_payload)
+            self._voice_task = self.hass.async_create_background_task(
+                tks_audio.send_voice(self.audio_transport, self._audio_remote, self._talk,
+                                     secrets.randbits(32)), "gira_tks_audio_voice")
+
+    def _speech(self, payload_type: int, payload: bytes) -> None:
+        """Speech from a viewer; it reaches the door only while the call is answered."""
+        if self._talk is not None and self.runtime.call_state == "answered":
+            self._talk.push(payload_type, payload)
+
+    def _close_audio(self) -> None:
+        if self._voice_task:
+            self._voice_task.cancel()
+            self._voice_task = None
+        self._update_audio_stats()
+        self._talk = None
+        if self.audio_transport:
+            self.audio_transport.close()
+            self.audio_transport = None
+        self.audio_protocol = None
+        self._door_audio = None
+
+    def _update_audio_stats(self) -> None:
+        if protocol := self.audio_protocol:
+            runtime = self.runtime
+            runtime.audio_packets, runtime.audio_lost = protocol.packets, protocol.lost
+            runtime.audio_peak, runtime.audio_codec = protocol.peak, protocol.codec
+            if runtime.call_state in ("ringing", "preview_starting"):
+                runtime.audio_packets_early = protocol.packets
+        if self._talk is not None:
+            self.runtime.talk_packets, self.runtime.talk_peak = self._talk.packets, self._talk.peak
 
     async def _ring_timeout(self, original: SipMessage) -> None:
         await asyncio.sleep(GATEWAY_RING_TIMEOUT)
@@ -758,8 +860,10 @@ class SipClient(asyncio.DatagramProtocol):
             self._reply(msg, addr, 488, "Not Acceptable Here")
             self._end_call("video_unavailable")
             return
+        self._update_audio_stats()
         self._reply(msg, addr, 200, "OK", self._video_sdp(payload), "application/sdp")
         self.runtime.call_state = "answered"
+        self._start_voice()
         self._changed()
         self._media_watchdog_task = self.hass.async_create_background_task(
             self._answered_media_watchdog(msg), "gira_tks_media_watchdog")
@@ -1016,6 +1120,11 @@ class SipClient(asyncio.DatagramProtocol):
         if self.call:
             self._close_media()
             raise RuntimeError("A TKS call started while the camera preview was starting")
+        if self.preview_audio:
+            await self._open_audio()
+            if self.call:
+                self._close_media()
+                raise RuntimeError("A TKS call started while the camera preview was starting")
 
         request_uri = f"sip:CC-1@{self.gateway}"
         local_tag = secrets.token_hex(8)
@@ -1057,6 +1166,9 @@ class SipClient(asyncio.DatagramProtocol):
             dialog.remote_target = self._sip_uri(response.header("contact")) or request_uri
             dialog.accepted = True
             self._send_preview_ack(dialog)
+            if self.preview_audio:
+                self._negotiate_audio(response.body)
+                self._start_voice()
             self.runtime.call_state = "preview_active"
             self._changed()
             self._preview_task = self.hass.async_create_background_task(
@@ -1151,7 +1263,7 @@ class SipClient(asyncio.DatagramProtocol):
             f"s=talk\r\n"
             f"c=IN IP4 {self.local_ip}\r\n"
             f"t=0 0\r\n"
-            f"m=audio 0 RTP/AVP 0 8 101\r\n"
+            f"m=audio {self.audio_port if self.audio_transport else 0} RTP/AVP 0 8 101\r\n"
             f"a=rtpmap:0 PCMU/8000\r\n"
             f"a=rtpmap:8 PCMA/8000\r\n"
             f"a=rtpmap:101 telephone-event/8000\r\n"
@@ -1249,6 +1361,10 @@ class SipClient(asyncio.DatagramProtocol):
         return match.group(1) if match else ""
 
     def _reset_video_stats(self) -> None:
+        self.runtime.audio_offer = self.runtime.audio_codec = ""
+        self.runtime.audio_packets = self.runtime.audio_packets_early = 0
+        self.runtime.audio_lost = self.runtime.audio_peak = 0
+        self.runtime.talk_packets = self.runtime.talk_peak = 0
         self.runtime.video_packets = 0
         self.runtime.video_sequence_gaps = 0
         self.runtime.video_timestamp_changes = 0
@@ -1268,6 +1384,10 @@ class SipClient(asyncio.DatagramProtocol):
             if media == "video":
                 fmtp = f"a=fmtp:{payload} {self.video_fmtp}\r\n" if self.video_fmtp else ""
                 sections.append(f"m=video {self.media_port} RTP/AVP {payload}\r\na=rtpmap:{payload} H264/90000\r\n{fmtp}a=recvonly\r\n")
+            elif media == "audio" and self.audio_transport and self.audio_payload is not None:
+                payload_type = self.audio_payload
+                sections.append(f"m=audio {self.audio_port} RTP/AVP {payload_type}\r\n"
+                                f"a=rtpmap:{payload_type} {tks_audio.CODEC_NAMES[payload_type]}/8000\r\na=sendrecv\r\n")
             else:
                 sections.append(f"m={media} 0 {' '.join(media_line[2:])}\r\n")
         return (f"v=0\r\no=- {session_id} 1 IN IP4 {self.local_ip}\r\n"
@@ -1318,11 +1438,13 @@ class SipClient(asyncio.DatagramProtocol):
         if self.runtime.video_packets != self._last_packet_report and now - self._last_packet_event >= 1:
             self._last_packet_report = self.runtime.video_packets
             self._last_packet_event = now
+            self._update_audio_stats()
             self._changed()
 
     def _end_call(self, state: str) -> None:
         if self.preview_dialog is not None:
             self._preview_auto_block_until = time.monotonic() + PREVIEW_AUTO_RESTART_BLOCK
+        self._update_audio_stats()
         self._call_last_reply = None
         self.runtime.call_state = state
         self.runtime.caller = ""
@@ -1339,6 +1461,8 @@ class SipClient(asyncio.DatagramProtocol):
             self._media_watchdog_task.cancel()
         self._media_watchdog_task = None
         self.ts_channel.close_all()
+        if self.rtsp:
+            self.rtsp.end_stream()
         self._reset_ts_stream()
         self._close_media()
         self.sps_pps = b""
@@ -1383,6 +1507,8 @@ class SipClient(asyncio.DatagramProtocol):
         except (TimeoutError, OSError, ValueError):
             _LOGGER.debug("TKS SIP unregister did not finish; the Gateway will expire it")
         self._end_call("idle")
+        if self.rtsp:
+            await self.rtsp.stop()
         if self.transport:
             self.transport.close()
             self.transport = None
