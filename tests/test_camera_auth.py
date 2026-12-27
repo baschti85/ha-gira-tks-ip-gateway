@@ -99,6 +99,26 @@ def test_talk_uses_rtsp_for_webrtc_but_not_for_the_stream_worker(camera, monkeyp
     assert asyncio.run(preview.stream_source()).startswith("http://")
 
 
+def test_talk_button_only_with_the_talk_option(camera, monkeypatch):
+    monkeypatch.setattr(camera, "CameraEntityCapabilities", dict)
+    rtsp = types.SimpleNamespace(url="rtsp://gira:key@127.0.0.1:5000/door")
+    door = _entity(camera, "GiraTksCamera", rtsp=rtsp)
+    assert door.camera_entity_capabilities == {"two_way_audio": True}
+    rtsp.url = ""  # the endpoint could not be started
+    assert door.camera_entity_capabilities == {"two_way_audio": False}
+    assert asyncio.run(door.stream_source()).startswith("http://")
+    assert _entity(camera, "GiraTksCamera").camera_entity_capabilities == {"two_way_audio": False}
+    assert not hasattr(_entity(camera, "SipPreviewCamera", rtsp=rtsp), "camera_entity_capabilities")
+
+
+def test_talk_works_without_the_capability_class(camera):
+    assert camera.CameraEntityCapabilities is None  # Home Assistant before 2026.11
+    rtsp = types.SimpleNamespace(url="rtsp://gira:key@127.0.0.1:5000/door")
+    door = _entity(camera, "GiraTksCamera", rtsp=rtsp)
+    assert door.camera_entity_capabilities is None
+    assert asyncio.run(door.stream_source()).startswith("rtsp://")
+
+
 @pytest.mark.parametrize("ssl,port,expected", [
     (None, 8123, "http://127.0.0.1:8123"),
     ("certificate.pem", 8443, "https://127.0.0.1:8443"),

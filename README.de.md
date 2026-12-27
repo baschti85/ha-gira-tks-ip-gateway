@@ -128,6 +128,11 @@ Hinweise:
   (go2rtc, Teil von Home Assistant). Browser geben das Mikrofon nur auf Seiten
   frei, die über HTTPS geöffnet sind. Sprache wird nur bei angenommenem Ruf
   weitergegeben und sonst verworfen; es kann immer nur ein Betrachter sprechen.
+  Die Sprechtaste in der Kameraansicht von Home Assistant ist eine Labs-Funktion
+  (ab Home Assistant 2026.11) und muss dort eingeschaltet werden.
+- **go2rtc auf einem anderen Host oder in einem eigenen Container-Netz** erreicht
+  den lokalen RTSP-Server nicht, die Türkamera hätte dann per WebRTC kein Bild.
+  In diesem Fall die Option zum Sprechen ausgeschaltet lassen.
 - Speichern der Optionen lädt die Integration neu.
 
 ## Entitäten

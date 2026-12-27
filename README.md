@@ -121,7 +121,12 @@ Notes:
 - **Talking** needs a player that sends the microphone over WebRTC (go2rtc, part
   of Home Assistant). Browsers only release the microphone on pages opened over
   HTTPS. Speech is forwarded while the call is answered and discarded
-  otherwise; one viewer can talk at a time.
+  otherwise; one viewer can talk at a time. The talk button in Home Assistant's
+  camera view is a Labs feature (Home Assistant 2026.11 or newer) and has to be
+  enabled there.
+- **go2rtc on another host or in its own container network** cannot reach the
+  local RTSP server, so the door camera would have no WebRTC picture. Leave the
+  talk option off in that case.
 - Saving the options reloads the integration.
 
 ## Entities

@@ -14,6 +14,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
+try:  # Home Assistant 2026.11 and newer
+    from homeassistant.components.camera import CameraEntityCapabilities
+except ImportError:  # no talk button there, a dashboard card can still use the back channel
+    CameraEntityCapabilities = None
+
 from .const import DOMAIN, sip_updated_signal
 from .sip import STREAM_TOKEN_PARAM, SipClient
 
@@ -124,12 +129,23 @@ class GiraTksCamera(_SipCamera):
         super().__init__(hass, entry, sip, "camera")
         self._last_still: bytes | None = None
 
+    @property
+    def _rtsp_url(self) -> str:
+        """Empty without the talk option and while the endpoint is not running."""
+        return self.sip.rtsp.url if self.sip.rtsp is not None else ""
+
+    @property
+    def camera_entity_capabilities(self) -> CameraEntityCapabilities | None:
+        """Let Home Assistant show its talk button; older versions never ask."""
+        if CameraEntityCapabilities is None:
+            return None
+        return CameraEntityCapabilities(two_way_audio=bool(self._rtsp_url))
+
     async def stream_source(self) -> str | None:
         # Only RTSP lets go2rtc send speech back.  Home Assistant's own stream worker stays
         # on MPEG-TS, because it cannot play the G.711 audio of the RTSP endpoint.
-        rtsp = self.sip.rtsp
-        if rtsp is not None and rtsp.url and not _FOR_HA_STREAM.get():
-            return f"{rtsp.url}#keyframe=play"
+        if self._rtsp_url and not _FOR_HA_STREAM.get():
+            return f"{self._rtsp_url}#keyframe=play"
         return await super().stream_source()
 
     async def async_create_stream(self) -> Stream | None:
